@@ -34,7 +34,7 @@
       <div class="sidebar-brand">
         <span class="brand-mark"><svg class="icon"><use href="#i-radar"/></svg></span>
         <div class="brand-text">
-          <div class="brand-title">签到雷达 <span class="version-tag">v2.3</span></div>
+          <div class="brand-title">签到雷达 <span class="version-tag">v2.3.1</span></div>
           <div class="brand-sub">学在浙大 · 课堂点名监控</div>
         </div>
       </div>
@@ -226,7 +226,7 @@
             <div class="setting-item">
               <div class="setting-copy">
                 <label class="setting-title" for="setAutoFallback">失败后尝试其它校园点位</label>
-                <p>默认关闭。开启后仅在平台返回距离信息时继续尝试其它点位和三点定位推算。</p>
+                <p>默认关闭。开启后首选点位超出范围（如 out of scope）时会自动轮询其它校园点位，并在有距离回读时启用三点定位反推。</p>
               </div>
               <label class="switch"><input type="checkbox" id="setAutoFallback"><span class="slider"></span></label>
             </div>

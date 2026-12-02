@@ -32,8 +32,8 @@
 ### macOS 安装指南（M1/M2/M3/M4 与 Intel）
 
 1. 按电脑芯片下载对应 `.dmg` 安装包：
-   - **Apple Silicon（M1 / M2 / M3 / M4）**：`RollcallRadar-2.3.0-macOS-arm64.dmg`
-   - **Intel 芯片**：`RollcallRadar-2.3.0-macOS-x64.dmg`
+   - **Apple Silicon（M1 / M2 / M3 / M4）**：`RollcallRadar-2.3.1-macOS-arm64.dmg`
+   - **Intel 芯片**：`RollcallRadar-2.3.1-macOS-x64.dmg`
 2. 双击打开 `.dmg`，将 **RollcallRadar** 拖入 **Applications（应用程序）** 文件夹。
 3. **首次打开放行**：由于开源项目未购买苹果年度开发者签名，首次启动可能提示「已损坏，无法打开」或「无法验证开发者」。打开系统「终端」运行一次以下命令即可：
    ```bash
@@ -43,7 +43,7 @@
 
 ### Windows 使用指南（Windows 10/11 64 位）
 
-1. 下载单文件便携程序 `RollcallRadar-2.3.0-Windows-x64.exe`。
+1. 下载单文件便携程序 `RollcallRadar-2.3.1-Windows-x64.exe`。
 2. 双击运行（如触发 Windows SmartScreen 提示，点击 **「更多信息 → 仍要运行」**）。
 3. 点击首页或「账号管理」页的 **「添加账号」** 保存学号密码，凭据自动写入 `%APPDATA%\ZjuRollcallWatch\accounts.env`。
 

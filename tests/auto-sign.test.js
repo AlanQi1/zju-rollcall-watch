@@ -366,3 +366,61 @@ test('公开 history 不包含 username/password/deviceId 内部字段或原值'
   };
   checkKeys(publicHistory);
 });
+
+for (const status of [400, 403]) {
+  test(`out of scope（HTTP ${status} 且无 distance 字段）在开启 fallback 时继续轮询其余点位并成功签到`, async (t) => {
+    const pts = [point('preferred', 120.085, 30.301), point('dong1', 120.089, 30.302), point('dyp', 120.077, 30.305)];
+    const deviceIds = new Set();
+    const { signer, client, calls } = fixture(t, {
+      points: pts,
+      config: { autoFallback: true },
+      answer: async (_id, p) => {
+        if (p.deviceId) deviceIds.add(p.deviceId);
+        if (p.lon === pts[2].lon) return { status: 200, json: { status_name: 'on_call_fine' } };
+        return { status, json: { message: 'out of scope' } };
+      },
+      read: async () => [rollcall()],
+    });
+    const res = await signer.run(account(), rollcall(), client);
+    assert.equal(res.state, 'success');
+    assert.equal(calls.answer.length, 3);
+    assert.equal(res.locationName, '测试点 dyp');
+    assert.equal(deviceIds.size, 3, '每次尝试不同点位使用独立 deviceId');
+  });
+}
+
+for (const [label, status, json] of [
+  ['401 未登录', 401, { message: 'unauthorized' }],
+  ['404 不存在', 404, { message: 'not found' }],
+  ['429 限流', 429, { message: 'too many requests' }],
+  ['403 非位置拒绝', 403, { error_code: 'forbidden', message: 'permission denied' }],
+  ['400 点名已结束', 400, { error_code: 'rollcall_expired', message: 'rollcall has expired' }],
+]) {
+  test(`fallback 遇到 ${label} 立即停止轮询`, async (t) => {
+    const pts = [point('preferred', 120.085, 30.301), point('dong1', 120.089, 30.302), point('dyp', 120.077, 30.305)];
+    const { signer, client, calls } = fixture(t, {
+      points: pts,
+      config: { autoFallback: true },
+      answer: async () => ({ status, json }),
+      read: async () => [rollcall()],
+    });
+    await signer.run(account(), rollcall(), client);
+    assert.equal(calls.answer.length, 1);
+  });
+}
+
+test('从错误文本提取距离并触发三点定位反推', async (t) => {
+  const anchors = [point('preferred', 120, 30), point('east', 121, 30), point('north', 120, 31)];
+  const target = { lon: 120.3, lat: 30.4 };
+  const { signer, client, calls } = fixture(t, {
+    points: anchors,
+    config: { autoFallback: true },
+    answer: async (_id, p) => haversineMeters(p, target) < 10
+      ? { status: 200, json: { status: 'present' } }
+      : { status: 400, json: { message: `out of scope, distance: ${haversineMeters(p, target).toFixed(1)}m` } },
+    read: async () => [rollcall()],
+  });
+  const res = await signer.run(account(), rollcall(), client);
+  assert.equal(res.state, 'success');
+  assert.ok(calls.answer.length > anchors.length);
+});

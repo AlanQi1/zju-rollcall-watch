@@ -17,6 +17,24 @@ function cleanMessage(value, account) {
   for (const secret of [account.password, account.username].filter(Boolean)) text = text.split(String(secret)).join('***');
   return text;
 }
+function shouldStopFallback(status, payload, distance) {
+  if ([401, 404, 429].includes(status)) return true;
+  // HTTP 2xx 且返回 success:true（无 error/error_code）属于“已受理待确认”，不能继续重复提交其它点位。
+  if (status >= 200 && status < 300 && payload?.success === true && !payload?.error_code && !payload?.error) return true;
+  const text = [
+    payload?.error_code,
+    payload?.errorCode,
+    payload?.message,
+    payload?.error_message,
+    payload?.data?.error_code,
+    payload?.data?.message,
+  ].filter(Boolean).join(' ').toLowerCase();
+  // 点名已结束/已签/未开始等终态错误，不再继续轮询其它点位。
+  if (/(expired|ended|finished|closed|not_started|already_answer|already_sign|已结束|已过期|已签到|未开始)/.test(text)) return true;
+  // 403 若明确是位置/范围/距离错误（如 out of scope）仍继续尝试其它点位；否则视为权限拒绝而停止。
+  if (status === 403 && distance === null && !/(scope|range|distance|location|radar|far|范围|距离|位置)/.test(text)) return true;
+  return false;
+}
 
 /** 自动雷达签到：先持久化意图，再提交；明确确认成功后才标记成功。 */
 export class AutoSigner {
@@ -151,14 +169,17 @@ export class AutoSigner {
       roundWrites += 1;
       this.changed();
       let response;
-      try { response = await client.answerRadar(rollcall.id, { ...normalizePoint(point.lon, point.lat), deviceId: record.deviceId }); }
+      try { response = await client.answerRadar(rollcall.id, { ...normalizePoint(point.lon, point.lat), deviceId: randomUUID() }); }
       catch (error) { failure = cleanMessage(error.message, account) || '提交请求中断'; ambiguous = true; break; }
       const ok = response.status >= 200 && response.status < 300;
-      if (ok && explicitSuccess(response.json)) return this.finish(record, 'success', '平台已确认自动签到成功');
+      if (ok && explicitSuccess(response.json)) return this.finish(record, 'success', `平台已确认自动签到成功（${record.locationName}）`);
       failure = cleanMessage(response.json?.message || response.json?.error_message || response.json?.error_code || `平台未确认成功（HTTP ${response.status}）`, account);
       const distance = extractDistance(response.json);
       if (distance !== null) measurements.push({ lon: point.lon, lat: point.lat, d: distance });
-      if (!config.autoFallback || distance === null || [401, 403, 404, 429].includes(response.status)) break;
+      if (config.autoFallback) {
+        this.log('info', `自动签到尝试 · ${account.label} · ${record.locationName}：${failure}${distance !== null ? `（距目标约 ${Math.round(distance)}m）` : ''}`);
+      }
+      if (!config.autoFallback || shouldStopFallback(response.status, response.json, distance)) break;
       if (!estimated && measurements.length >= 3) {
         const estimate = estimatePosition(measurements);
         if (estimate?.reliable) { queue.unshift({ ...estimate, name: '距离回读推算点' }); estimated = true; }

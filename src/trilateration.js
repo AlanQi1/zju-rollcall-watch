@@ -101,7 +101,7 @@ export function estimatePosition(rawPoints) {
   };
 }
 
-/** 从应答 JSON 里提取距离（米）。 */
+/** 从应答 JSON 里提取距离（米），兼容多种嵌套字段及文本提示中的距离。 */
 export function extractDistance(payload) {
   if (!payload || typeof payload !== 'object') return null;
   const candidates = [
@@ -110,10 +110,24 @@ export function extractDistance(payload) {
     payload.result?.distance,
     payload.rollcall?.distance,
     payload.distance_in_meters,
+    payload.data?.distance_in_meters,
+    payload.distance_m,
+    payload.dist,
   ];
   for (const value of candidates) {
     const number = Number(value);
     if (Number.isFinite(number) && number > 0) return number;
+  }
+  const text = [payload.message, payload.error_message, payload.detail, payload.data?.message]
+    .filter((v) => typeof v === 'string' && v.trim())
+    .join(' ');
+  if (text) {
+    const m = text.match(/(?:distance|距离)\s*[:：=约]?\s*(\d+(?:\.\d+)?)\s*(?:m|米|meters?)?/i)
+      || text.match(/(\d+(?:\.\d+)?)\s*(?:m|米|meters)\b/i);
+    if (m) {
+      const number = Number(m[1]);
+      if (Number.isFinite(number) && number > 0 && number < 500000) return number;
+    }
   }
   return null;
 }

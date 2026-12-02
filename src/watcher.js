@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, appendFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { casLogin } from './zjuam.js';
 import { CoursesClient, COURSES } from './courses.js';
@@ -43,10 +43,22 @@ export class RollcallWatcher extends EventEmitter {
   }
 
   log(level, message) {
-    const entry = { time: new Date().toLocaleTimeString('zh-CN', { hour12: false }), level, message: String(message) };
+    const now = new Date();
+    const entry = { time: now.toLocaleTimeString('zh-CN', { hour12: false }), level, message: String(message) };
     this.logs.unshift(entry);
     this.logs.length = Math.min(this.logs.length, this.configStore.load().logLimit || 300);
     this.emit('log', entry);
+    try {
+      const logFile = join(this.dataDir, 'events.log');
+      mkdirSync(this.dataDir, { recursive: true });
+      const line = `${now.toISOString()} [${String(level || 'info').toUpperCase()}] ${entry.message.replace(/[\r\n]+/g, ' ')}\n`;
+      if (existsSync(logFile) && statSync(logFile).size > 256 * 1024) {
+        const tail = readFileSync(logFile, 'utf8').slice(-128 * 1024);
+        writeFileSync(logFile, tail + line, { encoding: 'utf8', mode: 0o600 });
+      } else {
+        appendFileSync(logFile, line, { encoding: 'utf8', mode: 0o600 });
+      }
+    } catch { /* 日志落盘失败不影响主监控链路 */ }
   }
 
   changed() { this.emit('status', this.getStatus()); }
