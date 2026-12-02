@@ -32,10 +32,13 @@
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 body {
   color: var(--ink);
-  font: 13px/1.55 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  font: 13px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
 }
+body.platform-mac .sidebar { padding-top: 44px; }
+body.platform-mac .window-controls { display: none; }
+body.platform-mac .titlebar { padding-right: 20px; }
 button, input, select { font: inherit; color: inherit; }
 button, select, .switch, input[type="checkbox"] { cursor: pointer; }
 button, input, select { -webkit-app-region: no-drag; }

@@ -6,8 +6,9 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const iconPath = path.join(root, 'build', 'icon.ico');
+const pngPath = path.join(root, 'build', 'icon.png');
 
-if (!fs.existsSync(iconPath)) {
+if (!fs.existsSync(iconPath) || !fs.existsSync(pngPath)) {
   execFileSync(process.execPath, [path.join(__dirname, 'generate-icon.mjs')], { cwd: root, stdio: 'inherit' });
 }
 
@@ -26,12 +27,12 @@ execFileSync(process.execPath, [builderCli, '--win', 'portable', '--x64', '--pub
   stdio: 'inherit',
 });
 
-// 清理 electron-builder 生成的中间解压目录与临时文件，保留最终单文件 exe。
+// 清理 electron-builder 生成的中间解压目录与临时文件，保留最终分发产物（.exe / .dmg）。
 const releaseDir = path.join(root, 'release');
 const exeName = `RollcallRadar-${pkg.version}-Windows-x64.exe`;
 const exePath = path.join(releaseDir, exeName);
 for (const entry of fs.readdirSync(releaseDir)) {
-  if (entry !== exeName) {
+  if (!/\.(exe|dmg)$/i.test(entry)) {
     fs.rmSync(path.join(releaseDir, entry), { recursive: true, force: true });
   }
 }

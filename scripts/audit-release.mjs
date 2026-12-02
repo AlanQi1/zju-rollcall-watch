@@ -9,10 +9,11 @@ const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const forbiddenFiles = [];
 const sensitiveHits = [];
 const SKIP_DIRS = new Set(['node_modules', '.git', 'release']);
-const BINARY_RE = /\.(exe|ico|png|jpg|jpeg|webp|zip|asar|dll|bin|pak|dat)$/i;
+const BINARY_RE = /\.(exe|dmg|ico|icns|png|jpg|jpeg|webp|zip|asar|dll|bin|pak|dat)$/i;
 const FORBIDDEN_FILE_RE = /(^|[\\/])(accounts\.(env|json)|credentials\.env|\.env|config\.json|auto-sign\.json|reminded\.json|report\.json|startup-error\.txt)$/i;
 const SENSITIVE_PATTERNS = [
   { name: 'hardcoded_windows_user_path', re: /[A-Z]:\\Users\\[^\s"'`]+/g },
+  { name: 'hardcoded_macos_user_path', re: /\/Users\/[A-Za-z0-9._-]+\/[^\s"'`]+/g },
   { name: 'private_dsh_reference', re: /DSH_HOME|\.dsh[\\/]|zju-campus/g },
   { name: 'real_zju_student_id_32x', re: /\b32[0-9]{7,8}\b/g },
 ];
@@ -48,13 +49,20 @@ function walk(dir) {
 
 walk(root);
 
-const exePath = join(root, 'release', `RollcallRadar-${pkg.version}-Windows-x64.exe`);
-const exeExists = existsSync(exePath);
+const artifactInfo = (filename) => {
+  const full = join(root, 'release', filename);
+  return existsSync(full) ? { path: relative(root, full), bytes: statSync(full).size } : null;
+};
+
+const artifacts = {
+  windowsX64Exe: artifactInfo(`RollcallRadar-${pkg.version}-Windows-x64.exe`),
+  macArm64Dmg: artifactInfo(`RollcallRadar-${pkg.version}-macOS-arm64.dmg`),
+  macX64Dmg: artifactInfo(`RollcallRadar-${pkg.version}-macOS-x64.dmg`),
+};
+
 const result = {
   version: pkg.version,
-  exeExists,
-  exePath: exeExists ? relative(root, exePath) : null,
-  exeBytes: exeExists ? statSync(exePath).size : 0,
+  artifacts,
   forbiddenFiles,
   sensitiveHits,
   passed: forbiddenFiles.length === 0 && sensitiveHits.length === 0,

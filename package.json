@@ -1,7 +1,7 @@
 {
   "name": "zju-rollcall-watch",
-  "version": "2.2.0",
-  "description": "签到雷达：学在浙大点名桌面监听、托盘常驻、玻璃弹窗提醒与可选雷达自动签到",
+  "version": "2.3.0",
+  "description": "签到雷达：学在浙大点名跨平台桌面监听（Windows / macOS）、托盘/菜单栏常驻、玻璃弹窗提醒与可选雷达自动签到",
   "type": "module",
   "main": "src/electron/main.js",
   "scripts": {
@@ -11,8 +11,10 @@
     "test": "node --test tests/*.test.js",
     "test:desktop": "node scripts/verify-portable.cjs --dev",
     "test:exe": "node scripts/verify-portable.cjs",
+    "test:mac": "node scripts/verify-portable.cjs --mac",
     "icon": "node scripts/generate-icon.mjs",
     "build": "node scripts/build-exe.cjs",
+    "build:mac": "node scripts/build-mac.cjs",
     "audit:release": "node scripts/audit-release.mjs"
   },
   "keywords": [
@@ -22,7 +24,9 @@
     "radar",
     "attendance",
     "notification",
-    "electron"
+    "electron",
+    "macos",
+    "windows"
   ],
   "author": "AlanQi1",
   "license": "GPL-3.0-only",
@@ -43,6 +47,7 @@
     "productName": "RollcallRadar",
     "asar": true,
     "compression": "maximum",
+    "afterPack": "scripts/after-pack.cjs",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -85,6 +90,39 @@
     },
     "portable": {
       "requestExecutionLevel": "user"
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.education",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "identity": null,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "RollcallRadar-${version}-macOS-${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "签到雷达 ${version}",
+      "sign": false,
+      "contents": [
+        {
+          "x": 130,
+          "y": 220
+        },
+        {
+          "x": 410,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
     }
   }
 }

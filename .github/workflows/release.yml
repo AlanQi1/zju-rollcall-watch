@@ -1,0 +1,192 @@
+name: Build & Release (Windows + macOS)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v2.3.0; leave empty to use v<package.json version>)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build & Verify Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build Windows single-file EXE
+        run: npm run build
+
+      - name: End-to-end verify packaged EXE
+        run: npm run test:exe
+
+      - name: Privacy & artifact audit
+        run: npm run audit:release
+
+      - name: Generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path release -Filter "*.exe" | Select-Object -First 1
+          $hash = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($exe.Name)" | Out-File -FilePath release/sha256-windows.txt -Encoding ascii -NoNewline
+          "`n" | Out-File -FilePath release/sha256-windows.txt -Encoding ascii -Append -NoNewline
+          Get-Content release/sha256-windows.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            release/*.exe
+            release/sha256-windows.txt
+          if-no-files-found: error
+
+  build-macos:
+    name: Build & Verify macOS (arm64 + x64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: End-to-end verify desktop app (dev mode on macOS)
+        run: npm run test:desktop
+
+      - name: Build macOS DMGs (Apple Silicon arm64 & Intel x64)
+        run: npm run build:mac
+
+      - name: End-to-end verify packaged macOS arm64 DMG
+        run: npm run test:mac
+
+      - name: Verify packaged macOS x64 DMG signature & bundle
+        run: |
+          DMG=$(ls release/*-macOS-x64.dmg | head -n 1)
+          MOUNT=$(mktemp -d /tmp/rollcall-x64-XXXXXX)
+          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MOUNT"
+          codesign --verify --deep --strict --verbose=2 "$MOUNT/RollcallRadar.app"
+          test -x "$MOUNT/RollcallRadar.app/Contents/MacOS/RollcallRadar"
+          hdiutil detach "$MOUNT" -force
+          rmdir "$MOUNT"
+
+      - name: Privacy & artifact audit
+        run: npm run audit:release
+
+      - name: Generate SHA-256 checksums
+        run: |
+          (cd release && shasum -a 256 *.dmg > sha256-macos.txt)
+          cat release/sha256-macos.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: |
+            release/*.dmg
+            release/sha256-macos.txt
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          merge-multiple: true
+
+      - name: Prepare checksums and release notes
+        id: meta
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${{ github.ref_name }}"
+          elif [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="v${VERSION}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+          cat dist-release/sha256-windows.txt dist-release/sha256-macos.txt > dist-release/SHA256SUMS.txt
+          rm -f dist-release/sha256-windows.txt dist-release/sha256-macos.txt
+
+          cat <<EOF > release-notes.md
+          # 签到雷达 ${TAG}（Windows + macOS 跨平台发布）
+
+          实时监听「学在浙大」当前进行中的课堂点名，支持系统托盘 / 顶部菜单栏常驻、置顶玻璃提醒与可选雷达自动签到。零后端服务器，账号密码仅保存在本机 \`accounts.env\` 中，直连 \`*.zju.edu.cn\`。
+
+          ## 下载指南
+
+          | 平台 | 文件 | 说明 |
+          | --- | --- | --- |
+          | **macOS（Apple Silicon M1/M2/M3/M4）** | \`RollcallRadar-${VERSION}-macOS-arm64.dmg\` | 拖入 Applications 即可 |
+          | **macOS（Intel 芯片）** | \`RollcallRadar-${VERSION}-macOS-x64.dmg\` | 拖入 Applications 即可 |
+          | **Windows 10/11（64 位）** | \`RollcallRadar-${VERSION}-Windows-x64.exe\` | 单文件免安装，双击即用 |
+
+          ## macOS 首次安装必看
+
+          1. 下载对应芯片版本的 \`.dmg\`，打开后将 **RollcallRadar** 拖入 **Applications（应用程序）**。
+          2. 由于本项目为免费开源软件、未购买苹果年度开发者签名，首次打开时系统会拦截提示「已损坏，无法打开」或「无法验证开发者」。请在「终端」执行一次放行命令即可正常使用：
+             \`\`\`bash
+             xattr -cr /Applications/RollcallRadar.app
+             \`\`\`
+          3. 打开后点击首页 **「添加账号」** 输入学号密码，凭据自动写入本机 \`~/Library/Application Support/ZjuRollcallWatch/accounts.env\`。
+
+          ## Windows 首次运行说明
+
+          1. 双击 \`RollcallRadar-${VERSION}-Windows-x64.exe\` 运行；如弹出 SmartScreen 提示，点击 **「更多信息 → 仍要运行」**。
+          2. 账号密码自动保存在本机 \`%APPDATA%\\ZjuRollcallWatch\\accounts.env\`。
+
+          ## 本次更新亮点
+          - 完整支持 **macOS（Apple Silicon & Intel）**：原生红黄绿三键与侧边栏留白、标准 \`Cmd+C/V/A/Q\` 应用菜单、顶部菜单栏 Retina 图标、右上角全屏悬浮通知卡片、Dock 点击恢复、开机自启与 TextEdit 回退打开 \`accounts.env\`。
+          - 构建时自动完成 Apple Silicon ad-hoc 签名与双平台端到端真机自测（46 项桌面检查 + 114 项单元测试）。
+          - 遵循 **GPL-3.0-only** 开源协议，严格白名单打包与隐私审计。
+
+          ## SHA-256 校验和
+          \`\`\`text
+          $(cat dist-release/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-release/* --clobber
+            gh release edit "$TAG" --title "签到雷达 ${TAG} (Windows + macOS)" --notes-file release-notes.md
+          else
+            gh release create "$TAG" dist-release/* \
+              --title "签到雷达 ${TAG} (Windows + macOS)" \
+              --notes-file release-notes.md
+          fi

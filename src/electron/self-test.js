@@ -17,7 +17,8 @@ export async function runSelfTest({ app, mainWindow, tray, watcher, popups, test
     await delay(400);
     assert('main_visible', mainWindow.isVisible());
     assert('native_tray_created', tray && !tray.isDestroyed());
-    assert('preload_bridge', await js("typeof window.electronAPI?.getStatus === 'function' && typeof window.electronAPI?.deleteAccount === 'function' && typeof window.electronAPI?.openEnvFile === 'function'"));
+    assert('preload_bridge', await js("typeof window.electronAPI?.getStatus === 'function' && typeof window.electronAPI?.deleteAccount === 'function' && typeof window.electronAPI?.openEnvFile === 'function' && typeof window.electronAPI?.platform === 'string'"));
+    assert('platform_ui_applied', process.platform === 'darwin' ? await js("document.body.classList.contains('platform-mac')") : await js("!document.body.classList.contains('platform-mac')"));
     assert('interface_connected', await js("document.getElementById('ipcError').hidden"));
 
     // 初始无账号时，首页展示「添加账号」快捷入口，点击直达添加表单并持久化到本地 accounts.env。
@@ -57,7 +58,12 @@ export async function runSelfTest({ app, mainWindow, tray, watcher, popups, test
 
     const originalAutostart = await js('window.electronAPI.getAutostart()');
     const changedAutostart = await js(`window.electronAPI.setAutostart(${!originalAutostart})`);
-    assert('autostart_registry_readback', changedAutostart === !originalAutostart);
+    if (process.platform === 'darwin') {
+      // macOS 13+ 对未公证/未位于 /Applications 的应用限制写入 Login Items，校验 IPC 无异常并返回布尔值。
+      assert('autostart_ipc_ok', typeof changedAutostart === 'boolean');
+    } else {
+      assert('autostart_registry_readback', changedAutostart === !originalAutostart);
+    }
     const restoredAutostart = await js(`window.electronAPI.setAutostart(${originalAutostart})`);
     assert('autostart_restored', restoredAutostart === originalAutostart);
 
@@ -70,7 +76,12 @@ export async function runSelfTest({ app, mainWindow, tray, watcher, popups, test
     await js("document.getElementById('btnWinClose').click()");
     await delay(200);
     assert('close_to_tray_preserves_listener', !mainWindow.isVisible() && watcher.running && !tray.isDestroyed());
-    tray.emit('click');
+    if (process.platform === 'darwin') {
+      app.emit('activate');
+    } else {
+      tray.emit('click');
+    }
+    await delay(150);
     assert('tray_restore_main', mainWindow.isVisible());
     watcher.running = false;
 

@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,6 +13,8 @@ allowDirectHosts();
 
 const require = createRequire(import.meta.url);
 const { app, BrowserWindow, Tray, Menu, ipcMain, shell, screen, nativeImage, nativeTheme, powerMonitor } = require('electron');
+const IS_MAC = process.platform === 'darwin';
+const IS_WIN = process.platform === 'win32';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
 const SELF_TEST = process.argv.includes('--self-test');
@@ -21,7 +24,7 @@ const extraEnvFiles = (app.isPackaged || SELF_TEST) ? [] : [join(ROOT, '.env')];
 const accountOptions = { extraFiles: extraEnvFiles };
 
 app.setName('签到雷达');
-app.setAppUserModelId('cn.zju.rollcall.watch');
+if (IS_WIN) app.setAppUserModelId('cn.zju.rollcall.watch');
 app.setPath('userData', join(DATA, 'app-state'));
 if (!SELF_TEST && !app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 if (process.argv.includes('--quit')) { app.quit(); process.exit(0); }
@@ -35,19 +38,19 @@ if (SELF_TEST) config.patch({ autoAnswer: false });
 
 let mainWindow, tray, quitting = false;
 const popups = [];
-const report = { version: 3, assertions: [], errors: [] };
+const report = { version: 3, platform: process.platform, assertions: [], errors: [] };
 const watcher = new RollcallWatcher(config, DATA, {
   notify: showGlassPopup,
   accountProvider: () => resolveAccounts(DATA, accountOptions),
 });
 
-// NativeImage 不解码 SVG。直接生成 BGRA 位图，确保任务栏和系统托盘都有图标。
-function appIcon(size = 64) {
+// NativeImage 不解码 SVG。直接生成 BGRA 位图，确保 Windows 任务栏/托盘与 macOS 菜单栏 Retina 图标都清晰。
+function appIcon(size = 64, scaleFactor = 1) {
   const pixels = Buffer.alloc(size * size * 4);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const i = (y * size + x) * 4;
     const nx = x / size, ny = y / size;
-    const circle = (nx - .5) ** 2 + (ny - .5) ** 2 < .23;
+    const circle = (nx - .5) ** 2 + (ny - .5) ** 2 < .22;
     if (!circle) continue;
     const first = nx >= .25 && nx < .47 && Math.abs(ny - (.51 + (nx - .25))) < .055;
     const second = nx >= .44 && nx <= .77 && Math.abs(ny - (.70 - (nx - .44))) < .055;
@@ -57,13 +60,59 @@ function appIcon(size = 64) {
     pixels[i + 2] = white ? 255 : 29;
     pixels[i + 3] = 255;
   }
-  return nativeImage.createFromBitmap(pixels, { width: size, height: size, scaleFactor: 1 });
+  return nativeImage.createFromBitmap(pixels, { width: size, height: size, scaleFactor });
 }
 
 function showMain() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.show(); mainWindow.focus();
+  mainWindow.show();
+  if (IS_MAC) app.focus({ steal: true });
+  mainWindow.focus();
+}
+
+function setupAppMenu() {
+  if (!IS_MAC) return;
+  // macOS 必须提供标准 Edit 菜单，否则账号/密码输入框无法使用 Cmd+C / Cmd+V / Cmd+A。
+  const template = [
+    {
+      label: '签到雷达',
+      submenu: [
+        { role: 'about', label: '关于签到雷达' },
+        { type: 'separator' },
+        { label: '立即检查', accelerator: 'CmdOrCtrl+R', click: () => { watcher.checkOnce().catch((e) => watcher.log('error', e.message)); } },
+        { label: '测试提醒', click: () => { testPopup().catch((e) => watcher.log('error', e.message)); } },
+        { type: 'separator' },
+        { role: 'hide', label: '隐藏签到雷达' },
+        { role: 'hideOthers', label: '隐藏其他' },
+        { role: 'unhide', label: '全部显示' },
+        { type: 'separator' },
+        { role: 'quit', label: '退出签到雷达' },
+      ],
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' },
+      ],
+    },
+    {
+      label: '窗口',
+      submenu: [
+        { role: 'minimize', label: '最小化' },
+        { role: 'close', label: '收起到菜单栏' },
+        { type: 'separator' },
+        { role: 'front', label: '全部置于顶层' },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 function guardWindow(win) {
@@ -73,34 +122,56 @@ function guardWindow(win) {
   win.webContents.on('preload-error', (_event, _path, error) => { report.errors.push(error.message); watcher.log('error', `界面连接失败：${error.message}`); });
 }
 
-// 主窗口使用原生非透明圆角阴影，彻底消除 transparent + acrylic 在 Win11 圆角外产生的方形残边。
+// 主窗口在 Windows 上使用非透明原生圆角（零残边），在 macOS 上使用 hiddenInset 保留原生红黄绿三键。
 async function createMain() {
-  mainWindow = new BrowserWindow({
-    frame: false, transparent: false, backgroundColor: '#f6f8fb', roundedCorners: true, hasShadow: true,
-    width: 1040, height: 720, minWidth: 840, minHeight: 600,
-    show: false, title: '签到雷达', icon: appIcon(), autoHideMenuBar: true,
-    webPreferences: { preload: join(HERE, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
-  });
+  const windowOptions = IS_MAC
+    ? {
+        titleBarStyle: 'hiddenInset',
+        trafficLightPosition: { x: 16, y: 16 },
+        transparent: false, backgroundColor: '#f6f8fb', roundedCorners: true, hasShadow: true,
+        width: 1040, height: 720, minWidth: 840, minHeight: 600,
+        show: false, title: '签到雷达',
+        webPreferences: { preload: join(HERE, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+      }
+    : {
+        frame: false, transparent: false, backgroundColor: '#f6f8fb', roundedCorners: true, hasShadow: true,
+        width: 1040, height: 720, minWidth: 840, minHeight: 600,
+        show: false, title: '签到雷达', icon: appIcon(), autoHideMenuBar: true,
+        webPreferences: { preload: join(HERE, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+      };
+
+  mainWindow = new BrowserWindow(windowOptions);
   guardWindow(mainWindow);
   mainWindow.on('close', (event) => { if (!quitting) { event.preventDefault(); mainWindow.hide(); } });
   await mainWindow.loadFile(join(HERE, 'index.html'));
-  if (!process.argv.includes('--background')) mainWindow.show();
+  const startHidden = process.argv.includes('--background') || (IS_MAC && app.getLoginItemSettings().wasOpenedAsHidden);
+  if (!startHidden) {
+    mainWindow.show();
+    if (!mainWindow.isVisible()) mainWindow.show();
+  }
 }
 
 function repositionPopups() {
   const { workArea } = screen.getPrimaryDisplay();
   popups.filter((p) => !p.win.isDestroyed()).forEach((p, index) => {
-    p.win.setPosition(Math.round(workArea.x + workArea.width - 456), Math.round(workArea.y + workArea.height - 284 - index * 266), false);
+    const x = Math.round(workArea.x + workArea.width - 456);
+    // macOS 通知习惯位于右上角（菜单栏下方），避免与底部 Dock 重叠；Windows 位于右下角。
+    const y = IS_MAC
+      ? Math.round(workArea.y + 12 + index * 266)
+      : Math.round(workArea.y + workArea.height - 284 - index * 266);
+    p.win.setPosition(x, y, false);
   });
 }
 
 async function showGlassPopup(payload) {
   // 各账号同时签到不覆盖：最多显示三张卡片，其余仍在主界面保留。
   if (popups.length >= 3) throw new Error('当前已有三张提醒，请先处理；其余签到仍在主界面显示并在下一轮重试提醒');
-  // 弹窗透明但禁用 DWM hasShadow / thickFrame / acrylic，由 CSS 在透明留白区内绘制柔和阴影，圆角外零残边。
+  // 弹窗透明但禁用系统外框阴影，由 CSS 在透明留白区内绘制柔和阴影，圆角外零残边。
   const win = new BrowserWindow({
     frame: false, transparent: true, backgroundColor: '#00000000',
-    hasShadow: false, thickFrame: false, roundedCorners: false,
+    hasShadow: false,
+    ...(IS_MAC ? { type: 'panel' } : { thickFrame: false }),
+    roundedCorners: false,
     width: 448, height: 276, useContentSize: true,
     alwaysOnTop: true, skipTaskbar: true, resizable: false, maximizable: false, minimizable: false,
     show: false, focusable: true,
@@ -109,7 +180,13 @@ async function showGlassPopup(payload) {
   const entry = { win, payload };
   popups.push(entry);
   guardWindow(win);
-  win.setAlwaysOnTop(true, 'screen-saver');
+  if (IS_MAC) {
+    // 允许在全屏课件/浏览器空间上方悬浮显示，且不切换桌面。
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    win.setAlwaysOnTop(true, 'floating');
+  } else {
+    win.setAlwaysOnTop(true, 'screen-saver');
+  }
   win.on('closed', () => { const index = popups.indexOf(entry); if (index >= 0) popups.splice(index, 1); repositionPopups(); });
   // 等预载和 renderer 注册好 onShow，再发消息，消除启动时吞掉提醒的竞态。
   const ready = new Promise((resolve, reject) => {
@@ -135,11 +212,18 @@ async function testPopup() {
   return showGlassPopup({ type: '提醒测试', title: '这是一条测试通知', teacher: '这里将显示发起签到的老师', account: '测试账号 · 非真实签到', startedAt: '刚刚', url: 'https://courses.zju.edu.cn/user/index', sound: c.notifySound, seconds: c.notifySeconds, test: true });
 }
 
-// 单文件便携 exe 运行时 process.execPath 指向临时解压目录，必须优先使用 PORTABLE_EXECUTABLE_FILE。
+// Windows 单文件便携 exe 运行时 process.execPath 指向临时解压目录，必须优先使用 PORTABLE_EXECUTABLE_FILE。
 const executablePath = () => process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
 const loginArgs = () => (app.isPackaged || process.env.PORTABLE_EXECUTABLE_FILE) ? ['--background'] : [ROOT, '--background'];
-function autostart() { return app.getLoginItemSettings({ path: executablePath(), args: loginArgs() }).openAtLogin; }
+function autostart() {
+  if (IS_MAC) return Boolean(app.getLoginItemSettings().openAtLogin);
+  return app.getLoginItemSettings({ path: executablePath(), args: loginArgs() }).openAtLogin;
+}
 function setAutostart(enabled) {
+  if (IS_MAC) {
+    app.setLoginItemSettings({ openAtLogin: Boolean(enabled), openAsHidden: true, args: ['--background'] });
+    return autostart();
+  }
   app.setLoginItemSettings({ openAtLogin: Boolean(enabled), path: executablePath(), args: loginArgs() });
   return autostart();
 }
@@ -164,6 +248,12 @@ async function openExternal(url) {
   if (target.protocol !== 'https:' || !(target.hostname === 'zju.edu.cn' || target.hostname.endsWith('.zju.edu.cn'))) throw new Error('仅支持打开浙大课程页面');
   await shell.openExternal(target.href);
   return { ok: true };
+}
+
+function openInMacTextEdit(filePath) {
+  return new Promise((resolve) => {
+    execFile('open', ['-a', 'TextEdit', filePath], (error) => resolve(!error));
+  });
 }
 
 function registerIpc() {
@@ -204,7 +294,21 @@ function registerIpc() {
   handle('get-autostart', autostart);
   handle('set-autostart', (enabled) => { const value = setAutostart(enabled); refreshTray(); return value; });
   handle('open-accounts', async () => { mkdirSync(DATA, { recursive: true }); const error = await shell.openPath(DATA); if (error) throw new Error(error); return { ok: true }; });
-  handle('open-env-file', async () => { ensureAccountsTemplate(DATA); const error = await shell.openPath(accountsFile(DATA)); if (error) throw new Error(error); return { ok: true }; });
+  handle('open-env-file', async () => {
+    ensureAccountsTemplate(DATA);
+    const file = accountsFile(DATA);
+    const error = await shell.openPath(file);
+    if (error) {
+      if (IS_MAC) {
+        // macOS 默认未给 .env 绑定编辑器时，回退到系统自带 TextEdit；若仍失败则在 Finder 中高亮显示。
+        if (await openInMacTextEdit(file)) return { ok: true };
+        shell.showItemInFolder(file);
+        return { ok: true, revealed: true };
+      }
+      throw new Error(error);
+    }
+    return { ok: true };
+  });
   handle('save-account', (input) => {
     if (!input || typeof input !== 'object') throw new Error('账号格式错误');
     const previous = input.key ? resolveAccounts(DATA, accountOptions).accounts.find((a) => a.key === input.key) : null;
@@ -240,6 +344,13 @@ app.on('second-instance', (_event, argv) => {
   refreshTray();
   if (!argv.includes('--background')) showMain();
 });
+app.on('activate', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMain().catch((error) => watcher.log('error', error.message));
+  } else {
+    showMain();
+  }
+});
 app.on('window-all-closed', () => {});
 app.on('before-quit', () => {
   quitting = true;
@@ -256,11 +367,15 @@ process.on('unhandledRejection', (error) => { report.errors.push(String(error?.s
 
 app.whenReady().then(async () => {
   nativeTheme.themeSource = 'light';
+  setupAppMenu();
   registerIpc();
   if (process.argv.includes('--enable-autostart')) setAutostart(true);
   if (process.argv.includes('--disable-autostart')) setAutostart(false);
-  tray = new Tray(appIcon(32));
-  tray.on('click', showMain); tray.on('double-click', showMain);
+  tray = new Tray(IS_MAC ? appIcon(36, 2) : appIcon(32, 1));
+  if (!IS_MAC) {
+    tray.on('click', showMain);
+    tray.on('double-click', showMain);
+  }
   refreshTray();
   await createMain();
   powerMonitor.on('resume', () => { if (watcher.running) { watcher.accountStates.clear(); watcher.checkOnce().catch(() => {}); } });

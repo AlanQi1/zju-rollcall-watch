@@ -1,11 +1,12 @@
-// 生成应用图标 build/icon.ico（纯 Node 内置 zlib，无第三方图形依赖）。
+// 生成应用图标 build/icon.ico（Windows）与 build/icon.png（macOS 1024x1024）。纯 Node 内置 zlib，无第三方依赖。
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const outFile = join(root, 'build', 'icon.ico');
+const icoFile = join(root, 'build', 'icon.ico');
+const pngFile = join(root, 'build', 'icon.png');
 
 const crcTable = new Uint32Array(256);
 for (let n = 0; n < 256; n += 1) {
@@ -27,12 +28,13 @@ function pngChunk(type, data) {
   return Buffer.concat([len, t, data, crc]);
 }
 
-function renderPng(size) {
+function renderPng(size, outerScale = 0.46) {
   const raw = Buffer.alloc((size * 4 + 1) * size);
   const cx = (size - 1) / 2;
   const cy = (size - 1) / 2;
-  const rOuter = size * 0.46;
-  const rInner = size * 0.31;
+  const rOuter = size * outerScale;
+  const rInner = rOuter * 0.674;
+  const scaleRatio = outerScale / 0.46;
 
   for (let y = 0; y < size; y += 1) {
     const row = y * (size * 4 + 1);
@@ -52,17 +54,18 @@ function renderPng(size) {
       let b = Math.round(209 + grad * 37);
 
       // 细雷达环
+      const ringWidth = Math.max(1.1, size * 0.016 * scaleRatio);
       const ringDist = Math.abs(dist - rInner);
-      if (ringDist < Math.max(1.1, size * 0.016)) {
-        const blend = 0.28 * (1 - ringDist / Math.max(1.1, size * 0.016));
+      if (ringDist < ringWidth) {
+        const blend = 0.28 * (1 - ringDist / ringWidth);
         r = Math.round(r + (255 - r) * blend);
         g = Math.round(g + (255 - g) * blend);
         b = Math.round(b + (255 - b) * blend);
       }
 
-      // 居中白色对勾
-      const nx = x / size;
-      const ny = y / size;
+      // 居中白色对勾（按外圆比例缩放）
+      const nx = 0.5 + ((x / size) - 0.5) / scaleRatio;
+      const ny = 0.5 + ((y / size) - 0.5) / scaleRatio;
       const thickness = 0.056;
       const seg1 = distToSegment(nx, ny, 0.28, 0.52, 0.44, 0.68);
       const seg2 = distToSegment(nx, ny, 0.44, 0.68, 0.74, 0.35);
@@ -103,8 +106,11 @@ function distToSegment(px, py, x1, y1, x2, y2) {
   return Math.hypot(px - (x1 + t * vx), py - (y1 + t * vy));
 }
 
+mkdirSync(dirname(icoFile), { recursive: true });
+
+// 1. Windows multi-resolution ICO
 const sizes = [256, 64, 48, 32, 16];
-const images = sizes.map((size) => ({ size, data: renderPng(size) }));
+const images = sizes.map((size) => ({ size, data: renderPng(size, 0.46) }));
 const header = Buffer.alloc(6);
 header.writeUInt16LE(0, 0);
 header.writeUInt16LE(1, 2);
@@ -125,7 +131,9 @@ for (const img of images) {
   entries.push(entry);
   offset += img.data.length;
 }
+writeFileSync(icoFile, Buffer.concat([header, ...entries, ...images.map((i) => i.data)]));
 
-mkdirSync(dirname(outFile), { recursive: true });
-writeFileSync(outFile, Buffer.concat([header, ...entries, ...images.map((i) => i.data)]));
-console.log('Generated icon:', outFile);
+// 2. macOS / cross-platform 1024x1024 PNG (留白适配 macOS Dock 视觉比例，electron-builder 自动转为 .icns)
+writeFileSync(pngFile, renderPng(1024, 0.425));
+
+console.log('Generated icons:', icoFile, 'and', pngFile);

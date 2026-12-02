@@ -34,7 +34,7 @@
       <div class="sidebar-brand">
         <span class="brand-mark"><svg class="icon"><use href="#i-radar"/></svg></span>
         <div class="brand-text">
-          <div class="brand-title">签到雷达 <span class="version-tag">v2.2</span></div>
+          <div class="brand-title">签到雷达 <span class="version-tag">v2.3</span></div>
           <div class="brand-sub">学在浙大 · 课堂点名监控</div>
         </div>
       </div>
@@ -73,7 +73,7 @@
           <svg class="icon"><use href="#i-bell"/></svg>
           <span>测试弹窗提醒</span>
         </button>
-        <p class="tray-hint"><svg class="icon"><use href="#i-tray"/></svg>关闭窗口后在托盘继续监听</p>
+        <p class="tray-hint"><svg class="icon"><use href="#i-tray"/></svg><span id="trayHintText">关闭窗口后在托盘继续监听</span></p>
       </div>
     </aside>
 
@@ -246,7 +246,7 @@
               </div>
             </div>
             <div class="setting-item">
-              <div class="setting-copy"><label class="setting-title" for="setNotify">桌面弹窗提醒</label><p>发现新签到或自动签到成功时，在屏幕右下角弹出置顶卡片。</p></div>
+              <div class="setting-copy"><label class="setting-title" for="setNotify">桌面弹窗提醒</label><p id="notifyCornerHint">发现新签到或自动签到成功时，在屏幕右下角弹出置顶卡片。</p></div>
               <label class="switch"><input type="checkbox" id="setNotify"><span class="slider"></span></label>
             </div>
             <div class="setting-item">
@@ -272,7 +272,7 @@
               </select>
             </div>
             <div class="setting-item">
-              <div class="setting-copy"><label class="setting-title" for="setAutostart">开机自动启动</label><p>登录 Windows 后自动在系统托盘静默运行。</p></div>
+              <div class="setting-copy"><label class="setting-title" for="setAutostart">开机自动启动</label><p id="autostartHint">开机登录后自动在后台静默运行。</p></div>
               <label class="switch"><input type="checkbox" id="setAutostart"><span class="slider"></span></label>
             </div>
           </div>

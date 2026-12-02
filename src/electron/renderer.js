@@ -2,7 +2,14 @@
 
 document.addEventListener('DOMContentLoaded', () => {
   const api = window.electronAPI;
+  const isMac = api?.platform === 'darwin';
   const $ = (id) => document.getElementById(id);
+  if (isMac) {
+    document.body.classList.add('platform-mac');
+    if ($('trayHintText')) $('trayHintText').textContent = '关闭窗口后在顶部菜单栏继续监听';
+    if ($('notifyCornerHint')) $('notifyCornerHint').textContent = '发现新签到或自动签到成功时，在屏幕右上角弹出置顶卡片。';
+    if ($('autostartHint')) $('autostartHint').textContent = '开机登录 macOS 后自动在顶部菜单栏静默运行。';
+  }
   const busy = new WeakSet();
   let currentStatus = null;
   let statusRequest = null;
@@ -212,7 +219,7 @@ document.addEventListener('DOMContentLoaded', () => {
     $('autoSettingsStatus').className = 'mode-chip ' + (status.autoSigning === true ? 'is-paused' : status.autoAnswer === true ? 'is-running' : '');
     $('footerMode').textContent = mode;
     $('settingsModeNote').textContent = (status.autoAnswer === true ? '雷达点名自动签到已开启；数字点名与二维码签到仅提醒。' : '当前只检查并提醒；自动签到总开关关闭。') + '账号密码仅保存在本机 accounts.env，直连学在浙大。';
-    $('heroDescription').textContent = !status.accounts.length ? '先添加一个浙大账号（将保存在本地 accounts.env），即可开始接收签到提醒。' : (status.autoSigning === true ? '正在执行雷达点名自动签到，请等待读回结果。' : status.autoAnswer === true ? '按账号点位尝试雷达签到；数字与二维码签到请手动完成。' : '当前仅提醒不代签。如需雷达自动签到可在「偏好设置」中开启。') + (status.running ? ' 关闭窗口后仍在系统托盘继续监听。' : ' 自动监听已暂停，手动检查仍会应用当前配置。') + (status.notify === false ? ' 桌面弹窗已关闭。' : '');
+    $('heroDescription').textContent = !status.accounts.length ? '先添加一个浙大账号（将保存在本地 accounts.env），即可开始接收签到提醒。' : (status.autoSigning === true ? '正在执行雷达点名自动签到，请等待读回结果。' : status.autoAnswer === true ? '按账号点位尝试雷达签到；数字与二维码签到请手动完成。' : '当前仅提醒不代签。如需雷达自动签到可在「偏好设置」中开启。') + (status.running ? (isMac ? ' 关闭窗口后仍在顶部菜单栏继续监听。' : ' 关闭窗口后仍在系统托盘继续监听。') : ' 自动监听已暂停，手动检查仍会应用当前配置。') + (status.notify === false ? ' 桌面弹窗已关闭。' : '');
     $('btnHeroAddAccount').hidden = status.accounts.length > 0;
     $('valInterval').textContent = Number.isFinite(Number(status.intervalMs)) ? '每 ' + Number(status.intervalMs) / 1000 + ' 秒检查' : '检查间隔未知';
     $('lastCheckTimeText').textContent = status.lastCheckAt ? '上次检查 ' + clock(status.lastCheckAt) : '尚未进行检查';

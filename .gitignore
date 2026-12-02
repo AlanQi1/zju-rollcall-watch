@@ -23,6 +23,7 @@ backup-*/
 npm-debug.log*
 verification-*/
 *.png
+!build/icon.png
 
 # 系统与编辑器文件
 .DS_Store
