@@ -95,6 +95,20 @@ export class AutoSigner {
       else if (rollcall.expired) this.finish(record, 'failed', '点名已结束，平台未确认签到成功');
     }
   }
+  shouldDelay(account, rollcall) {
+    const config = this.getConfig();
+    const delaySeconds = Number(config.autoDelaySeconds);
+    if (!Number.isFinite(delaySeconds) || delaySeconds <= 0) return false;
+    if (this.storageError) return false;
+    const key = this.key(account, rollcall);
+    if (this.inFlight.has(key)) return false;
+    const previous = this.records.get(key);
+    if (previous?.state === 'success') return false;
+    const locationText = String(account.location || config.autoDefaultLocation || '').trim();
+    const plan = `${locationText}:${Boolean(config.autoFallback)}`;
+    if (previous && previous.plan === plan && previous.rounds > 0) return false;
+    return true;
+  }
   run(account, rollcall, client, canContinue = () => true) {
     const config = this.getConfig();
     if (!config.autoAnswer || account.autoAnswer === false || account.enabled === false || !rollcall.isRadar || !rollcall.active || rollcall.handled || rollcall.expired || !canContinue()) return Promise.resolve(null);

@@ -241,6 +241,7 @@ document.addEventListener('DOMContentLoaded', () => {
     syncSetting('setNotifySeconds', status.notifySeconds ?? 0);
     syncSetting('setAutoAnswer', status.autoAnswer === true, true);
     syncSetting('setAutoDefaultLocation', status.autoDefaultLocation || '');
+    syncSetting('setAutoDelaySeconds', status.autoDelaySeconds ?? 5);
     syncSetting('setAutoFallback', status.autoFallback === true, true);
     renderLocationWarning();
     renderAutoHistory(status.autoHistory);
@@ -474,6 +475,44 @@ document.addEventListener('DOMContentLoaded', () => {
         else if (previous !== undefined) control.value = String(previous);
         throw error;
       } finally { await refreshStatus(); }
+    }));
+  }
+  if ($('setAutoDelaySeconds')) {
+    const delayControl = $('setAutoDelaySeconds');
+    delayControl.addEventListener('input', () => { autoSettingError = ''; delayControl.setAttribute('aria-invalid', 'false'); renderLocationWarning(); });
+    delayControl.addEventListener('change', () => action(delayControl, async () => {
+      const raw = delayControl.value.trim();
+      const num = Number(raw);
+      const previous = currentStatus?.autoDelaySeconds ?? 5;
+      autoSettingError = '';
+      if (raw === '' || !Number.isFinite(num) || num < 0 || num > 60) {
+        delayControl.setAttribute('aria-invalid', 'true');
+        autoSettingError = '自动签到延迟需为 0–60 之间的整数秒数。';
+        $('autoSettingsFeedback').textContent = '延迟尚未保存，请输入 0–60 之间的数字。';
+        renderLocationWarning();
+        return;
+      }
+      const value = Math.round(num);
+      delayControl.setAttribute('aria-invalid', 'false');
+      $('autoSettingsFeedback').textContent = '正在保存自动签到延迟…';
+      try {
+        await invoke('updateConfig', { autoDelaySeconds: value });
+        dirtySettings.delete('setAutoDelaySeconds');
+        delayControl.value = String(value);
+        $('autoSettingsFeedback').textContent = value > 0
+          ? `已保存：检测到雷达点名将先正常弹出提醒，${value} 秒后自动签到。`
+          : '已保存：检测到雷达点名后将立即自动签到。';
+        toast('自动签到延迟已保存');
+      } catch (error) {
+        delayControl.value = String(previous);
+        dirtySettings.delete('setAutoDelaySeconds');
+        autoSettingError = '设置保存失败：' + messageOf(error);
+        $('autoSettingsFeedback').textContent = '未保存，请检查错误后重试。';
+        throw error;
+      } finally {
+        renderLocationWarning();
+        await refreshStatus();
+      }
     }));
   }
   for (const [id, key, checkbox] of [['setAutoAnswer', 'autoAnswer', true], ['setAutoDefaultLocation', 'autoDefaultLocation', false], ['setAutoFallback', 'autoFallback', true]]) {

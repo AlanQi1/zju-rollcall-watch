@@ -274,8 +274,15 @@ function registerIpc() {
   handle('test-popup', testPopup);
   handle('update-config', (patch) => {
     if (!patch || typeof patch !== 'object') throw new Error('设置格式错误');
-    const allowed = ['intervalMs', 'notify', 'notifySound', 'notifySeconds', 'renotifyMs', 'autoAnswer', 'autoDefaultLocation', 'autoFallback'];
+    const allowed = ['intervalMs', 'notify', 'notifySound', 'notifySeconds', 'renotifyMs', 'autoAnswer', 'autoDefaultLocation', 'autoFallback', 'autoDelaySeconds'];
     const values = Object.fromEntries(Object.entries(patch).filter(([key]) => allowed.includes(key)));
+    if ('autoDelaySeconds' in values) {
+      const n = Number(values.autoDelaySeconds);
+      if (values.autoDelaySeconds === '' || values.autoDelaySeconds === null || !Number.isFinite(n) || n < 0 || n > 60) {
+        throw new Error('自动签到延迟需为 0–60 之间的秒数');
+      }
+      values.autoDelaySeconds = Math.round(n);
+    }
     const next = normalizeConfig({ ...config.load(), ...values });
     if (next.autoDefaultLocation && !watcher.locations.resolve(next.autoDefaultLocation)) throw new Error('默认签到位置未识别，请选择列表点位或填写经度,纬度');
     if (next.autoAnswer) {
@@ -287,6 +294,7 @@ function registerIpc() {
       if (watcher.autoSigner.storageError) throw new Error(watcher.autoSigner.storageError);
     }
     config.patch(values);
+    watcher.pruneDelayedAutoSigns();
     watcher.reschedule(); watcher.changed();
     return watcher.getStatus();
   });
@@ -317,6 +325,7 @@ function registerIpc() {
     if (config.load().autoAnswer && input.enabled !== false && (input.autoAnswer === undefined ? previous?.autoAnswer !== false : input.autoAnswer === true) && !watcher.locations.resolve(location || config.load().autoDefaultLocation)) throw new Error('自动签到已开启，请先为该账号设置签到位置');
     const result = saveAccount(DATA, input, accountOptions);
     watcher.sessions.delete(result.key); watcher.accountStates.delete(result.key);
+    watcher.pruneDelayedAutoSigns();
     watcher.changed(); watcher.log('success', '账号已保存到本地 accounts.env');
     if (!SELF_TEST) watcher.checkOnce().catch((error) => watcher.log('error', error.message));
     return { ok: true, key: result.key };
@@ -324,6 +333,7 @@ function registerIpc() {
   handle('delete-account', (key) => {
     const result = deleteAccount(DATA, key, accountOptions);
     watcher.sessions.delete(result.key); watcher.accountStates.delete(result.key);
+    watcher.pruneDelayedAutoSigns();
     if (result.remaining === 0) { watcher.lastActiveRollcalls = []; watcher.lastError = ''; }
     watcher.changed(); watcher.log('info', '账号已从本地 accounts.env 移除');
     return { ok: true, key: result.key, remaining: result.remaining };

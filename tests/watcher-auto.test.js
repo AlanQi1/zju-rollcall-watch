@@ -170,3 +170,127 @@ test('自动服务异常不打断其他通知/账号查询', async (t) => {
   assert.equal(result.items[0].autoState, 'failed');
   assert.ok(watcher.logs.some((r) => r.message.includes('fixture auto service failure')));
 });
+
+async function flushMicrotasks(rounds = 8) {
+  for (let i = 0; i < rounds; i += 1) await Promise.resolve();
+}
+
+test('延迟 5 秒自动签到：检测到立即正常提醒，5 秒到期先回读再自动签到并弹成功卡片', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { watcher, calls } = fixture(t, { config: { autoDelaySeconds: 5 } });
+  const result = await watcher.checkOnce();
+  assert.equal(result.ok, true);
+  assert.equal(calls.answer.length, 0, '检测到时不应立刻提交');
+  assert.equal(calls.notify.length, 1, '签到提醒应按正常时间立刻弹出');
+  assert.equal(calls.notify[0].autoSigned, undefined);
+  assert.match(calls.notify[0].detail, /5 秒后自动签到/);
+  assert.equal(watcher.delayedAutoSigns.size, 1);
+  assert.equal(watcher.getStatus().autoSigning, true);
+
+  // 4.99 秒时仍不提交；中途重复检查不重复创建定时器
+  t.mock.timers.tick(4999);
+  await flushMicrotasks();
+  assert.equal(calls.answer.length, 0);
+  await watcher.checkOnce();
+  assert.equal(watcher.delayedAutoSigns.size, 1);
+  assert.equal(calls.notify.length, 1, '普通提醒保持去重');
+
+  // 满 5 秒后先回读一次平台状态再提交，并弹出绿色自动签到成功卡片
+  const queriesBeforeFire = calls.query.length;
+  t.mock.timers.tick(1);
+  await flushMicrotasks(15);
+  assert.ok(calls.query.length > queriesBeforeFire, '到期提交前应先回读平台状态');
+  assert.equal(calls.answer.length, 1);
+  assert.equal(watcher.getStatus().activeRollcalls.length, 0);
+  assert.equal(watcher.autoSigner.history()[0].state, 'success');
+  assert.equal(calls.notify.filter((n) => n.autoSigned).length, 1);
+  assert.equal(watcher.getStatus().autoSigning, false);
+});
+
+test('延迟 5 秒期间用户已在手机端手动签到，到期回读确认已签后零写且不误弹自动成功', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let manuallySigned = false;
+  const { watcher, calls } = fixture(t, {
+    config: { autoDelaySeconds: 5 },
+    query: async () => [rollcall({ active: !manuallySigned, handled: manuallySigned })],
+  });
+  await watcher.checkOnce();
+  assert.equal(calls.notify.length, 1);
+  assert.equal(calls.answer.length, 0);
+
+  manuallySigned = true;
+  t.mock.timers.tick(5000);
+  await flushMicrotasks(15);
+  assert.equal(calls.answer.length, 0, '手动已签后绝不重复提交');
+  assert.equal(calls.notify.filter((n) => n.autoSigned).length, 0, '不应误发自动签到成功通知');
+  assert.equal(watcher.getStatus().activeRollcalls.length, 0);
+});
+
+test('延迟 5 秒期间点名已结束，到期回读确认过期后零写跳过', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let expired = false;
+  const { watcher, calls } = fixture(t, {
+    config: { autoDelaySeconds: 5 },
+    query: async () => [rollcall({ active: !expired, expired })],
+  });
+  await watcher.checkOnce();
+  expired = true;
+  t.mock.timers.tick(5000);
+  await flushMicrotasks(15);
+  assert.equal(calls.answer.length, 0);
+  assert.equal(watcher.getStatus().activeRollcalls.length, 0);
+});
+
+test('延迟等待期间暂停监听、关闭开关或停用账号均立即取消自动提交（零写）', async (t) => {
+  for (const mode of ['stop', 'configOff', 'disableAccount']) {
+    await t.test(mode, async (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const f = fixture(t, { config: { autoDelaySeconds: 5 } });
+      await f.watcher.checkOnce();
+      assert.equal(f.watcher.delayedAutoSigns.size, 1);
+      if (mode === 'stop') f.watcher.stop();
+      if (mode === 'configOff') { f.config.autoAnswer = false; f.watcher.pruneDelayedAutoSigns(); }
+      if (mode === 'disableAccount') { f.accounts[0] = { ...f.accounts[0], enabled: false }; f.watcher.pruneDelayedAutoSigns(); }
+      assert.equal(f.watcher.delayedAutoSigns.size, 0);
+      t.mock.timers.tick(5000);
+      await flushMicrotasks(15);
+      assert.equal(f.calls.answer.length, 0);
+    });
+  }
+});
+
+test('多账号同时检测到同一场雷达点名：均立即提醒，各账号独立 5 秒后并发自动提交', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { watcher, calls } = fixture(t, {
+    config: { autoDelaySeconds: 5 },
+    accounts: [
+      account(),
+      account({ key: 'a2', username: '202600000002', label: '测试副账号' }),
+    ],
+  });
+  await watcher.checkOnce();
+  assert.equal(calls.answer.length, 0);
+  assert.equal(calls.notify.filter((n) => !n.autoSigned).length, 2, '两个账号都应立即弹出提醒');
+  assert.equal(watcher.delayedAutoSigns.size, 2);
+
+  t.mock.timers.tick(5000);
+  await flushMicrotasks(20);
+  assert.equal(calls.answer.length, 2);
+  assert.deepEqual(new Set(calls.answer.map((c) => c.username)), new Set(['202600000001', '202600000002']));
+  assert.equal(calls.notify.filter((n) => n.autoSigned).length, 2);
+});
+
+test('首次延迟提交失败后，第 2 轮重试不再叠加首次 5 秒延迟', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { watcher, calls } = fixture(t, {
+    config: { autoDelaySeconds: 5 },
+    answer: async () => ({ status: 200, json: { error_code: 'too_far', distance: 600 } }),
+  });
+  await watcher.checkOnce();
+  assert.equal(calls.answer.length, 0);
+  t.mock.timers.tick(5000);
+  await flushMicrotasks(15);
+  assert.equal(calls.answer.length, 1);
+  // 首轮已有 rounds === 1，shouldDelay 应返回 false
+  assert.equal(watcher.autoSigner.shouldDelay(account(), rollcall()), false);
+});

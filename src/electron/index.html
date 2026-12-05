@@ -34,7 +34,7 @@
       <div class="sidebar-brand">
         <span class="brand-mark"><svg class="icon"><use href="#i-radar"/></svg></span>
         <div class="brand-text">
-          <div class="brand-title">签到雷达 <span class="version-tag">v2.3.1</span></div>
+          <div class="brand-title">签到雷达 <span class="version-tag">v2.4.0</span></div>
           <div class="brand-sub">学在浙大 · 课堂点名监控</div>
         </div>
       </div>
@@ -221,6 +221,17 @@
                 <p id="autoLocationHint">选择预置教学楼点位，或输入 <code>经度,纬度</code>（WGS84）。账号单独点位优先。</p>
               </div>
               <input class="input-control location-input" id="setAutoDefaultLocation" list="locationOptions" placeholder="如：东一教学楼 或 120.089136,30.302331" autocomplete="off" aria-describedby="autoLocationHint autoLocationError">
+            </div>
+
+            <div class="setting-item">
+              <div class="setting-copy">
+                <label class="setting-title" for="setAutoDelaySeconds">自动签到延迟</label>
+                <p>检测到雷达点名后先正常弹出提醒，等待设定秒数并核对尚未手动签到后再自动提交（0–60 秒，0 表示立即签到，默认 5 秒）。</p>
+              </div>
+              <div class="delay-control">
+                <input class="input-control delay-input" id="setAutoDelaySeconds" type="number" min="0" max="60" step="1" inputmode="numeric" value="5" aria-describedby="autoDelayUnit">
+                <span class="delay-unit" id="autoDelayUnit">秒</span>
+              </div>
             </div>
 
             <div class="setting-item">

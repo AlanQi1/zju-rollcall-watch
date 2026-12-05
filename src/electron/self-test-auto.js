@@ -27,7 +27,7 @@ export async function testAutomaticDesktop({ mainWindow, watcher, popups, out, a
     watcher.lastActiveRollcalls = []; watcher.lastError = '';
     watcher.stateFile = join(fixture, 'reminded.json');
     watcher.autoSigner = new AutoSigner(fixture, { getConfig: () => watcher.configStore.load(), locations: watcher.locations, log: (level, text) => watcher.log(level, text), changed: () => watcher.changed() });
-    watcher.configStore.patch({ autoAnswer: false, autoFallback: false, notify: true, notifySound: false, notifySeconds: 0 });
+    watcher.configStore.patch({ autoAnswer: false, autoFallback: false, autoDelaySeconds: 5, notify: true, notifySound: false, notifySeconds: 0 });
     watcher.changed();
     await delay(150);
 
@@ -61,6 +61,10 @@ export async function testAutomaticDesktop({ mainWindow, watcher, popups, out, a
     await js("document.getElementById('setAutoAnswer').click()");
     for (let i = 0; i < 40 && !watcher.configStore.load().autoAnswer; i++) await delay(50);
     assert('auto_switch_saved_from_ui', watcher.configStore.load().autoAnswer === true);
+    assert('auto_delay_default_five_in_ui', await js("document.getElementById('setAutoDelaySeconds')?.value === '5'"));
+    await js("(() => { const field = document.getElementById('setAutoDelaySeconds'); field.value = '1'; field.dispatchEvent(new Event('input', {bubbles:true})); field.dispatchEvent(new Event('change', {bubbles:true})); })()");
+    for (let i = 0; i < 40 && watcher.configStore.load().autoDelaySeconds !== 1; i++) await delay(50);
+    assert('auto_delay_saved_from_ui', watcher.configStore.load().autoDelaySeconds === 1);
     assert('auto_switch_alone_does_not_submit', submitted === 0);
     await delay(200);
     await js("document.activeElement.blur(); document.getElementById('autoSettingsTitle').scrollIntoView({block:'start'})");
@@ -69,7 +73,16 @@ export async function testAutomaticDesktop({ mainWindow, watcher, popups, out, a
     // 不开启定时器，只在本次测试里标记监听状态，下一次查询由按钮显式触发。
     watcher.running = true; watcher.changed();
     await js("document.getElementById('nav-overview').click(); document.getElementById('btnCheckNow').click()");
-    for (let i = 0; i < 100 && (!submitted || watcher.pending); i++) await delay(100);
+    for (let i = 0; i < 50 && (!watcher.lastCheckAt || watcher.pending || popups.length === 0); i++) await delay(40);
+    // 延迟 1 秒期间：应已弹出普通签到提醒，且尚未向平台提交签到。
+    assert('auto_delay_reminds_before_submit', submitted === 0 && popups.length >= 1);
+    const initialPopup = popups.at(-1)?.win;
+    if (initialPopup && !initialPopup.isDestroyed()) {
+      await delay(120);
+      assert('auto_delay_initial_popup_mentions_delay', await initialPopup.webContents.executeJavaScript("document.getElementById('popupNote').textContent.includes('1 秒后自动签到')"));
+      initialPopup.close();
+    }
+    for (let i = 0; i < 100 && (!submitted || watcher.delayedAutoSigns.size > 0 || watcher.autoSigner.busy); i++) await delay(100);
     assert('auto_button_runs_mock_submit_once', submitted === 1);
     assert('auto_result_confirmed_in_history', watcher.getStatus().autoHistory.some((record) => record.rollcallId === rollcall.id && record.state === 'success'));
     assert('auto_success_removed_from_pending', watcher.getStatus().activeRollcalls.length === 0);

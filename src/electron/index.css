@@ -739,6 +739,9 @@ code {
 .input-control[aria-invalid="true"] { border-color: var(--danger); background: #fff8f8; }
 .select-control { min-width: 170px; }
 .location-input { width: min(100%, 300px); }
+.delay-control { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.delay-input { width: 84px; text-align: center; font-variant-numeric: tabular-nums; }
+.delay-unit { font-size: 12.5px; color: var(--muted); }
 
 .switch {
   position: relative;

@@ -21,7 +21,7 @@ function isolatedAccounts(t) {
 const credentials = { username: '202600000001', password: 'auto-config-fixture-only' };
 const autoFields = (config) => ({
   autoAnswer: config.autoAnswer, autoDefaultLocation: config.autoDefaultLocation,
-  autoFallback: config.autoFallback,
+  autoFallback: config.autoFallback, autoDelaySeconds: config.autoDelaySeconds,
 });
 function mockClient() {
   const calls = [];
@@ -71,32 +71,40 @@ test('旧账号缺省autoAnswer默认参与，未提供location保持空字符�
   assert.equal(saved.location, '');
 });
 
-test('ConfigStore 缺省总开关/fallback关闭且无默认点位', (t) => {
+test('ConfigStore 缺省总开关/fallback关闭、无默认点位且默认延迟 5 秒', (t) => {
   const dataDir = temporary(t);
-  const expected = { autoAnswer: false, autoDefaultLocation: '', autoFallback: false };
+  const expected = { autoAnswer: false, autoDefaultLocation: '', autoFallback: false, autoDelaySeconds: 5 };
   assert.deepEqual(autoFields(DEFAULTS), expected);
   assert.deepEqual(autoFields(normalizeConfig()), expected);
   assert.deepEqual(autoFields(new ConfigStore(dataDir).load()), expected);
 });
 
-test('normalizeConfig 两开关仅接受true，位置去首尾空白并限长120', () => {
+test('normalizeConfig 两开关仅接受true，位置限长120，延迟限 0-60 秒', () => {
   for (const value of [false, undefined, null, 0, 1, 'true', 'false', {}, []]) {
     const normalized = normalizeConfig({ autoAnswer: value, autoFallback: value });
     assert.equal(normalized.autoAnswer, false);
     assert.equal(normalized.autoFallback, false);
   }
-  assert.deepEqual(autoFields(normalizeConfig({ autoAnswer: true, autoFallback: true, autoDefaultLocation: '  测试点位  ' })), {
-    autoAnswer: true, autoDefaultLocation: '测试点位', autoFallback: true,
+  assert.deepEqual(autoFields(normalizeConfig({ autoAnswer: true, autoFallback: true, autoDefaultLocation: '  测试点位  ', autoDelaySeconds: 12 })), {
+    autoAnswer: true, autoDefaultLocation: '测试点位', autoFallback: true, autoDelaySeconds: 12,
   });
+  assert.equal(normalizeConfig({ autoDelaySeconds: 0 }).autoDelaySeconds, 0);
+  assert.equal(normalizeConfig({ autoDelaySeconds: '0' }).autoDelaySeconds, 0);
+  assert.equal(normalizeConfig({ autoDelaySeconds: -5 }).autoDelaySeconds, 0);
+  assert.equal(normalizeConfig({ autoDelaySeconds: 999 }).autoDelaySeconds, 60);
+  assert.equal(normalizeConfig({ autoDelaySeconds: 4.6 }).autoDelaySeconds, 5);
+  assert.equal(normalizeConfig({ autoDelaySeconds: null }).autoDelaySeconds, 5);
+  assert.equal(normalizeConfig({ autoDelaySeconds: '' }).autoDelaySeconds, 5);
+  assert.equal(normalizeConfig({ autoDelaySeconds: 'abc' }).autoDelaySeconds, 5);
   assert.equal(normalizeConfig({ autoDefaultLocation: 'x'.repeat(130) }).autoDefaultLocation, 'x'.repeat(120));
   assert.equal(normalizeConfig({ autoDefaultLocation: null }).autoDefaultLocation, '');
 });
 
-test('ConfigStore.patch 持久保存三字段，跨实例回读，局部修改保留未改字段', (t) => {
+test('ConfigStore.patch 持久保存自动签到字段，跨实例回读，局部修改保留未改字段', (t) => {
   const dataDir = temporary(t);
   const store = new ConfigStore(dataDir);
-  const expected = { autoAnswer: true, autoDefaultLocation: '测试点位', autoFallback: true };
-  const patched = store.patch({ autoAnswer: true, autoDefaultLocation: ' 测试点位 ', autoFallback: true });
+  const expected = { autoAnswer: true, autoDefaultLocation: '测试点位', autoFallback: true, autoDelaySeconds: 8 };
+  const patched = store.patch({ autoAnswer: true, autoDefaultLocation: ' 测试点位 ', autoFallback: true, autoDelaySeconds: 8 });
   assert.deepEqual(autoFields(patched), expected);
   const persisted = JSON.parse(readFileSync(join(dataDir, 'config.json'), 'utf8'));
   assert.deepEqual(autoFields(persisted), expected);
@@ -104,8 +112,8 @@ test('ConfigStore.patch 持久保存三字段，跨实例回读，局部修改�
   const next = new ConfigStore(dataDir);
   next.patch({ autoAnswer: false });
   assert.deepEqual(autoFields(new ConfigStore(dataDir).load()), { ...expected, autoAnswer: false });
-  next.patch({ autoDefaultLocation: '', autoFallback: false });
-  assert.deepEqual(autoFields(new ConfigStore(dataDir).load()), { autoAnswer: false, autoDefaultLocation: '', autoFallback: false });
+  next.patch({ autoDefaultLocation: '', autoFallback: false, autoDelaySeconds: 0 });
+  assert.deepEqual(autoFields(new ConfigStore(dataDir).load()), { autoAnswer: false, autoDefaultLocation: '', autoFallback: false, autoDelaySeconds: 0 });
 });
 
 test('CoursesClient.answerRadar 编码id并序列化规范PUT payload，传入deviceId被保留', async () => {

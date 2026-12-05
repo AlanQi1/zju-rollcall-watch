@@ -1,12 +1,16 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-export const DEFAULTS = Object.freeze({ intervalMs: 30000, notify: true, notifySound: true, notifySeconds: 0, renotifyMs: 600000, autoRelogin: true, logLimit: 300, autoAnswer: false, autoDefaultLocation: '', autoFallback: false });
+export const DEFAULTS = Object.freeze({ intervalMs: 30000, notify: true, notifySound: true, notifySeconds: 0, renotifyMs: 600000, autoRelogin: true, logLimit: 300, autoAnswer: false, autoDefaultLocation: '', autoFallback: false, autoDelaySeconds: 5 });
 export function clampNumber(value, min, max, fallback) {
   const number = Number(value);
   return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
 }
 export function normalizeConfig(raw = {}) {
   const merged = { ...DEFAULTS, ...raw };
+  const rawDelay = merged.autoDelaySeconds;
+  const autoDelaySeconds = (rawDelay === null || rawDelay === '' || rawDelay === undefined)
+    ? DEFAULTS.autoDelaySeconds
+    : Math.round(clampNumber(rawDelay, 0, 60, DEFAULTS.autoDelaySeconds));
   return {
     intervalMs: clampNumber(merged.intervalMs, 15000, 600000, DEFAULTS.intervalMs),
     notify: merged.notify !== false, notifySound: merged.notifySound !== false,
@@ -16,6 +20,7 @@ export function normalizeConfig(raw = {}) {
     autoAnswer: merged.autoAnswer === true,
     autoDefaultLocation: String(merged.autoDefaultLocation || '').trim().slice(0, 120),
     autoFallback: merged.autoFallback === true,
+    autoDelaySeconds,
     logLimit: Math.round(clampNumber(merged.logLimit, 20, 1000, 300)),
   };
 }

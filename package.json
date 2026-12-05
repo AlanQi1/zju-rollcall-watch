@@ -1,6 +1,6 @@
 {
   "name": "zju-rollcall-watch",
-  "version": "2.3.1",
+  "version": "2.4.0",
   "description": "签到雷达：学在浙大点名跨平台桌面监听（Windows / macOS）、托盘/菜单栏常驻、玻璃弹窗提醒与可选雷达自动签到",
   "type": "module",
   "main": "src/electron/main.js",
